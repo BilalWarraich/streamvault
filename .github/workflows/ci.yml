@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contracts (tests, coverage, gas)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build -w packages/contracts
+      - name: Unit + invariant tests (wider fuzzing than local default)
+        run: npm test -w packages/contracts
+        env:
+          FUZZ_RUNS: "8"
+          FUZZ_STEPS: "80"
+      - name: Coverage
+        run: npm run coverage -w packages/contracts
+      - name: Gas report
+        run: npm run gas -w packages/contracts | tee gas-report.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: contracts-reports
+          path: |
+            packages/contracts/coverage/
+            gas-report.txt
+
+  slither:
+    name: Static analysis (Slither)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: npm ci
+      - run: pip install slither-analyzer==0.11.6
+      - name: Slither (config and triage in packages/contracts/slither.config.json, docs/SECURITY.md)
+        working-directory: packages/contracts
+        run: slither .
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Scan the working tree for committed credentials
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /repo --redact --verbose --no-banner
+
+  indexer:
+    name: Indexer (typecheck, unit, integration)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway container that only lives for this job, so no password is needed
+          # (and none is committed). Real deployments pass credentials via secrets.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Compile contracts (integration tests deploy the real bytecode)
+        run: npm run build -w packages/contracts
+      - run: npm run typecheck -w packages/indexer
+      - run: npm run build -w packages/indexer
+      - run: npm run test:unit -w packages/indexer
+      - run: npm run test:integration -w packages/indexer
+
+  e2e:
+    name: End-to-end (docker compose)
+    runs-on: ubuntu-latest
+    needs: [contracts, indexer]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Generate a one-off database password
+        run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+      - name: Start chain, deploy, seed, index
+        run: docker compose up -d --build
+      - name: Wait for the API to serve the seeded streams
+        run: |
+          for i in $(seq 1 90); do
+            n=$(curl -sf http://localhost:3000/streams | jq '.data | length' 2>/dev/null || echo 0)
+            if [ "$n" = "4" ]; then echo "indexed $n streams"; break; fi
+            sleep 2
+          done
+          test "$n" = "4"
+          curl -sf http://localhost:3000/health | jq .
+          curl -sf http://localhost:3000/streams/2 | jq -e '.status == "canceled"'
+          curl -sf http://localhost:3000/streams/3 | jq -e '.recipient == "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v

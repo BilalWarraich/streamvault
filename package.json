@@ -1,0 +1,13 @@
+{
+  "name": "streamvault",
+  "private": true,
+  "description": "Token payment streams as transferable NFTs, with a reorg-safe TypeScript indexer and REST API.",
+  "workspaces": ["packages/contracts", "packages/indexer"],
+  "scripts": {
+    "build": "npm run build -w packages/contracts && npm run build -w packages/indexer",
+    "test": "npm test -w packages/contracts && npm test -w packages/indexer",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}

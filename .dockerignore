@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+packages/contracts/artifacts
+packages/contracts/cache
+packages/contracts/typechain-types
+packages/contracts/coverage
+packages/contracts/deployments
+.git

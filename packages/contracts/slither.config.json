@@ -1,0 +1,5 @@
+{
+  "filter_paths": "node_modules|contracts/mocks",
+  "detectors_to_exclude": "timestamp,incorrect-equality,calls-loop,costly-loop",
+  "fail_low": true
+}
