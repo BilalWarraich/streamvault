@@ -169,26 +169,58 @@ contract StreamVault is ERC721, ReentrancyGuard {
     ///      keeper or the sender can push funds out). Sending to any other address
     ///      requires being the holder or an approved operator.
     function withdraw(uint256 streamId, address to, uint128 amount) public nonReentrant {
-        address holder = _requireOwned(streamId);
-        if (to != holder && !_isAuthorized(holder, msg.sender, streamId)) {
-            revert NotRecipientOrApproved(streamId, msg.sender);
-        }
-        if (to == address(0)) revert ZeroRecipient();
+        _checkWithdrawAuth(streamId, to);
         if (amount == 0) revert ZeroAmount();
 
         Stream storage s = _streams[streamId];
         uint128 available = _streamedAmount(s) - s.withdrawn;
         if (amount > available) revert AmountExceedsWithdrawable(streamId, amount, available);
-
-        s.withdrawn += amount;
-        s.token.safeTransfer(to, amount);
-        emit Withdrawn(streamId, to, amount);
+        _payOut(streamId, s, to, amount);
     }
 
     /// @notice Withdraw everything that has streamed so far.
     function withdrawMax(uint256 streamId, address to) external returns (uint128 amount) {
         amount = withdrawableAmountOf(streamId);
         withdraw(streamId, to, amount);
+    }
+
+    /// @notice Withdraw everything available from several streams to one address,
+    ///         for a holder with many streams (a payroll recipient, a fund).
+    /// @dev Same authorization as `withdraw`, checked per stream: anyone may push
+    ///      to `to` if `to` holds every stream; otherwise the caller must hold or
+    ///      be approved for each one. Streams with nothing available are skipped
+    ///      rather than reverting, so a keeper can sweep a list blindly. Duplicate
+    ///      ids are harmless: the second visit finds nothing left.
+    function withdrawMultiple(uint256[] calldata streamIds, address to)
+        external
+        nonReentrant
+        returns (uint128[] memory amounts)
+    {
+        amounts = new uint128[](streamIds.length);
+        for (uint256 i = 0; i < streamIds.length; ++i) {
+            uint256 id = streamIds[i];
+            _checkWithdrawAuth(id, to);
+            Stream storage s = _streams[id];
+            uint128 available = _streamedAmount(s) - s.withdrawn;
+            if (available == 0) continue;
+            _payOut(id, s, to, available);
+            amounts[i] = available;
+        }
+    }
+
+    function _checkWithdrawAuth(uint256 streamId, address to) private view {
+        address holder = _requireOwned(streamId);
+        if (to != holder && !_isAuthorized(holder, msg.sender, streamId)) {
+            revert NotRecipientOrApproved(streamId, msg.sender);
+        }
+        if (to == address(0)) revert ZeroRecipient();
+    }
+
+    /// @dev Effects, then the transfer, then the event. Callers hold the guard.
+    function _payOut(uint256 streamId, Stream storage s, address to, uint128 amount) private {
+        s.withdrawn += amount;
+        s.token.safeTransfer(to, amount);
+        emit Withdrawn(streamId, to, amount);
     }
 
     // ---------------------------------------------------------------------
