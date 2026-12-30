@@ -139,14 +139,14 @@ Configuration (environment variables):
 
 ## API
 
-All amounts are decimal strings (they can exceed 2^53). `?at=<unix seconds>` pins the time used for `streamed` and `withdrawable`.
+All amounts are decimal strings in the token's smallest unit (they can exceed 2^53). Each stream also carries the token's `tokenSymbol` and `tokenDecimals`, read from the token once and cached, and a `formatted` copy of the amounts scaled by those decimals. Tokens without standard metadata get `null` rather than a guessed 18 decimals. `?at=<unix seconds>` pins the time used for `streamed` and `withdrawable`.
 
 | Endpoint | Returns |
 |---|---|
 | `GET /health` | indexed block, chain head, lag; 503 if the chain or DB is unreachable |
 | `GET /metrics` | Prometheus text: indexed block, head, events, batches, reorgs |
 | `GET /streams?sender=&recipient=&token=&limit=&after=` | keyset-paginated list |
-| `GET /streams/:id` | one stream with `streamed`, `withdrawable`, `status` |
+| `GET /streams/:id` | one stream with `streamed`, `withdrawable`, `status`, token metadata |
 | `GET /streams/:id/events` | its event history |
 | `GET /accounts/:address/incoming` | per-token totals of everything an address receives |
 
@@ -156,10 +156,13 @@ All amounts are decimal strings (they can exceed 2^53). `?at=<unix seconds>` pin
   "id": "2",
   "sender": "0x7099…79c8",
   "recipient": "0x90f7…b906",
+  "tokenSymbol": "mUSDC",
+  "tokenDecimals": 6,
   "deposited": "1516676697",   // frozen at the streamed amount when canceled
   "withdrawn": "0",
   "streamed": "1516676697",
   "withdrawable": "1516676697",
+  "formatted": { "deposited": "1516.676697", "withdrawn": "0", "streamed": "1516.676697", "withdrawable": "1516.676697" },
   "status": "canceled",
   "createdBlock": 5,
   "updatedBlock": 9
@@ -181,7 +184,7 @@ npm test -w packages/contracts    # contracts only, no services needed
 - Metadata tests decode `tokenURI` at every stage of a stream's life, including a stream canceled before it started (nothing left to divide by), a token whose symbol tries to inject JSON and `<script>` into the SVG, and a legacy token with a `bytes32` symbol.
 - Attack tests: a malicious token that re-enters `withdraw` and `cancel` from inside a transfer (blocked by the guard), a fee-on-transfer token (rejected), a front-run permit (still succeeds), direct token donations (ignored by accounting).
 
-**Indexer (node:test, 27 tests)**
+**Indexer (node:test, 32 tests)**
 
 - Unit: the reducer, the math mirror (including values near `uint128` max), and a check that the indexer's event signatures still match the compiled contract ABI.
 - Integration against a real Hardhat node and a real Postgres (a fresh database per suite):
@@ -189,7 +192,8 @@ npm test -w packages/contracts    # contracts only, no services needed
   - the TypeScript math equals the contract's view functions at 25 random block timestamps,
   - **a real reorg**: index a fork, `evm_revert` to a snapshot, build a different, longer fork, and check that orphaned events are gone and every remaining row exists on the canonical chain,
   - confirmations delay indexing as configured; restarts do not duplicate events; a database bound to another contract is refused,
-  - API filtering, pagination, validation and the Prometheus endpoint.
+  - API filtering, pagination, validation and the Prometheus endpoint,
+  - token metadata for a standard 6-decimals token and for a legacy token with a `bytes32` symbol and no `decimals()`.
 
 **Static analysis**: Slither runs in CI and fails on any finding at low severity or above. The few detectors that are excluded, and why, are listed in [docs/SECURITY.md](docs/SECURITY.md#static-analysis).
 
@@ -262,7 +266,7 @@ DEPLOYMENT_FILE=packages/contracts/deployments/localhost.json CONFIRMATIONS=0 np
 - **Polling, not subscriptions.** `getLogs` polling is simple and robust; WebSocket subscriptions would cut latency at the cost of reconnect and gap-filling logic.
 - **Reorg window.** Event-less block hashes older than `REORG_WINDOW` are pruned. A reorg deeper than that falls back to re-indexing from the deploy block: correct, but slow on a long chain.
 - **Refold cost.** Each touched stream is re-folded from all its events. Streams have few events so this is cheap here; a high-churn contract would want incremental updates plus snapshots.
-- **No token metadata.** The API returns raw integer amounts and token addresses, not symbols or decimals.
+- **Token metadata is read once.** Symbol, name and decimals are cached the first time a token appears. A token that changes its metadata later (rare, but possible with upgradeable tokens) keeps the old values.
 - **Metadata shows raw amounts.** The SVG card prints integer token units, not decimals-adjusted values, to keep rendering cheap and free of extra external calls.
 
 ## Repository layout
@@ -271,7 +275,8 @@ DEPLOYMENT_FILE=packages/contracts/deployments/localhost.json CONFIRMATIONS=0 np
 packages/
   contracts/
     contracts/StreamVault.sol       the protocol
-    contracts/mocks/                permit token, fee token, re-entrant attacker
+    contracts/StreamSVG.sol         on-chain NFT metadata (JSON + SVG)
+    contracts/mocks/                permit token, fee token, re-entrant attacker, legacy token
     test/StreamVault.test.ts        unit and attack tests
     test/invariants.test.ts         seeded stateful fuzzing
     scripts/deploy.ts, seed.ts      local-only deploy (refuses any chainId but 31337)
@@ -282,7 +287,8 @@ packages/
     src/math.ts                     contract math mirrored in TypeScript
     src/db.ts                       migrations, event log, projection
     src/api.ts                      Fastify routes
-    migrations/001_init.sql
+    src/tokens.ts                   ERC-20 metadata reads and amount formatting
+    migrations/001_init.sql, 002_tokens.sql
     test/unit/, test/integration/
 docker-compose.yml
 docker/contracts.Dockerfile
