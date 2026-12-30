@@ -4,6 +4,7 @@ import * as db from "./db.js";
 import type { Indexer } from "./indexer.js";
 import { statusOf, streamedAmount, withdrawableAmount } from "./math.js";
 import type { StreamState } from "./reducer.js";
+import { formatAmount, type TokenMetadata } from "./tokens.js";
 
 const ADDRESS = "^0x[0-9a-fA-F]{40}$";
 const UINT = "^[0-9]{1,78}$";
@@ -16,16 +17,30 @@ export interface ApiDeps {
 }
 
 /** JSON can't carry bigints; amounts go out as decimal strings, like most chain APIs. */
-function present(s: StreamState, now: bigint) {
+function present(s: StreamState, now: bigint, token?: TokenMetadata) {
+  const decimals = token?.decimals ?? null;
+  const amounts = {
+    deposited: s.deposited,
+    withdrawn: s.withdrawn,
+    streamed: streamedAmount(s, now),
+    withdrawable: withdrawableAmount(s, now),
+  };
   return {
     id: s.id.toString(),
     sender: s.sender,
     recipient: s.recipient,
     token: s.token,
-    deposited: s.deposited.toString(),
-    withdrawn: s.withdrawn.toString(),
-    streamed: streamedAmount(s, now).toString(),
-    withdrawable: withdrawableAmount(s, now).toString(),
+    tokenSymbol: token?.symbol ?? null,
+    tokenDecimals: decimals,
+    deposited: amounts.deposited.toString(),
+    withdrawn: amounts.withdrawn.toString(),
+    streamed: amounts.streamed.toString(),
+    withdrawable: amounts.withdrawable.toString(),
+    // Same amounts scaled by the token's decimals; null when decimals are unknown.
+    formatted:
+      decimals === null
+        ? null
+        : Object.fromEntries(Object.entries(amounts).map(([k, v]) => [k, formatAmount(v, decimals)])),
     startTime: Number(s.startTime),
     cliffTime: Number(s.cliffTime),
     endTime: Number(s.endTime),
@@ -100,8 +115,12 @@ export function buildApi({ pool, provider, indexer, logger = false }: ApiDeps): 
       const { limit = 50, after, at, ...filter } = req.query;
       const rows = await db.listStreams(pool, { ...filter, limit, afterId: after ? BigInt(after) : undefined });
       const now = await chainNow(at);
+      const tokens = await db.getTokens(pool, rows.map((r) => r.token));
       const last = rows.at(-1);
-      return { data: rows.map((s) => present(s, now)), next: rows.length === limit && last ? last.id.toString() : null };
+      return {
+        data: rows.map((s) => present(s, now, tokens.get(s.token))),
+        next: rows.length === limit && last ? last.id.toString() : null,
+      };
     },
   );
 
@@ -116,7 +135,8 @@ export function buildApi({ pool, provider, indexer, logger = false }: ApiDeps): 
     async (req, reply) => {
       const s = await db.getStream(pool, BigInt(req.params.id));
       if (!s) return reply.code(404).send({ error: "stream not found" });
-      return present(s, await chainNow(req.query.at));
+      const tokens = await db.getTokens(pool, [s.token]);
+      return present(s, await chainNow(req.query.at), tokens.get(s.token));
     },
   );
 
@@ -157,16 +177,24 @@ export function buildApi({ pool, provider, indexer, logger = false }: ApiDeps): 
         if (page.length < 500) break;
         after = page.at(-1)!.id;
       }
+      const meta = await db.getTokens(pool, [...totals.keys()]);
       return {
         address: req.params.address.toLowerCase(),
         at: Number(now),
-        tokens: [...totals].map(([token, t]) => ({
-          token,
-          streams: t.streams,
-          deposited: t.deposited.toString(),
-          withdrawn: t.withdrawn.toString(),
-          withdrawable: t.withdrawable.toString(),
-        })),
+        tokens: [...totals].map(([token, t]) => {
+          const m = meta.get(token);
+          const decimals = m?.decimals ?? null;
+          return {
+            token,
+            symbol: m?.symbol ?? null,
+            decimals,
+            streams: t.streams,
+            deposited: t.deposited.toString(),
+            withdrawn: t.withdrawn.toString(),
+            withdrawable: t.withdrawable.toString(),
+            withdrawableFormatted: formatAmount(t.withdrawable, decimals),
+          };
+        }),
       };
     },
   );
