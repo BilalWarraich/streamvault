@@ -7,7 +7,7 @@ import { DAY, deployFixture, expectedStreamed } from "./helpers";
  * Stateful randomized test ("invariant fuzzing" without Foundry).
  *
  * A seeded PRNG drives a long sequence of random actions (create, withdraw,
- * cancel, transfer NFT, renounce, time travel) from random actors. After every
+ * batch withdraw, cancel, transfer NFT, renounce, time travel) from random actors. After every
  * step we check properties that must hold no matter what happened:
  *
  *  I1  vault token balance == sum over streams of (deposited - withdrawn)
@@ -23,7 +23,12 @@ const BASE_SEED = BigInt(process.env.FUZZ_SEED ?? 20261227);
 
 function prng(seed: bigint) {
   let s = seed;
-  const next = () => (s = (s * 6364136223846793005n + 1442695040888963407n) % 2n ** 64n);
+  // 64-bit LCG. Its low bits have very short periods (the lowest 3 bits repeat
+  // every 8 calls, which starved some actions), so only the high 32 bits are used.
+  const next = () => {
+    s = (s * 6364136223846793005n + 1442695040888963407n) % 2n ** 64n;
+    return s >> 32n;
+  };
   return {
     int: (max: number) => Number(next() % BigInt(max)),
     big: (max: bigint) => next() % max,
@@ -66,10 +71,22 @@ describe("StreamVault invariants (seeded random walk)", function () {
         }
       };
 
+      const bySigner = (addr: string) => [...senders, ...holders].find((x) => x.address === addr)!;
+      // Three times in four act as the party who is allowed to; otherwise a random
+      // actor, so authorization failures stay part of the walk.
+      const holderOf = async (id: bigint) => {
+        const owner = await vault.ownerOf(id).catch(() => undefined);
+        return owner && r.int(4) !== 0 ? bySigner(owner) : holders[r.int(holders.length)];
+      };
+      const senderOf = async (id: bigint) => {
+        const st = await vault.getStream(id).catch(() => undefined);
+        return st && r.int(4) !== 0 ? bySigner(st.sender) : senders[r.int(senders.length)];
+      };
+
       for (let step = 0; step < STEPS; step++) {
         const count = Number(await vault.nextStreamId()) - 1;
         const id = BigInt(1 + r.int(Math.max(count, 1)));
-        const action = count === 0 ? 0 : r.int(7);
+        const action = count === 0 ? 0 : r.int(8);
 
         switch (action) {
           case 0: {
@@ -94,7 +111,7 @@ describe("StreamVault invariants (seeded random walk)", function () {
             break;
           }
           case 1: {
-            const caller = holders[r.int(holders.length)];
+            const caller = await holderOf(id);
             const amount = 1n + r.big(5_000n * 10n ** 6n);
             await tryTx(`withdraw #${id} ${amount}`, () => vault.connect(caller).withdraw(id, caller.address, amount));
             break;
@@ -105,7 +122,7 @@ describe("StreamVault invariants (seeded random walk)", function () {
             break;
           }
           case 3: {
-            const s = senders[r.int(senders.length)];
+            const s = await senderOf(id);
             await tryTx(`cancel #${id}`, () => vault.connect(s).cancel(id));
             break;
           }
@@ -119,8 +136,22 @@ describe("StreamVault invariants (seeded random walk)", function () {
             break;
           }
           case 5: {
-            const s = senders[r.int(senders.length)];
+            const s = await senderOf(id);
             await tryTx(`renounce #${id}`, () => vault.connect(s).renounceCancelability(id));
+            break;
+          }
+          case 6: {
+            // A random actor sweeps everything a random holder owns, to that holder.
+            const h = holders[r.int(holders.length)];
+            const caller = [...senders, ...holders][r.int(senders.length + holders.length)];
+            await tryTx(`withdrawMultiple for ${h.address.slice(0, 6)}`, async () => {
+              const owned: bigint[] = [];
+              for (let i = 1n; i <= BigInt(count); i++) {
+                const o = await vault.ownerOf(i).catch(() => ethers.ZeroAddress);
+                if (o === h.address) owned.push(i);
+              }
+              return vault.connect(caller).withdrawMultiple(owned, h.address);
+            });
             break;
           }
           default: {
