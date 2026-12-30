@@ -53,6 +53,7 @@ Slither 0.11 runs in CI with `packages/contracts/slither.config.json` and fails 
 | `timestamp` | The unlock curve compares against `block.timestamp` | It is a time-based protocol; see "Block timestamps" above |
 | `incorrect-equality` | `streamed == deposited` in `cancel`, `amount == 0` in `withdraw` | Both compare internal accounting, not balances an attacker can push to a value |
 | `calls-loop` | `createBatch` calls the token inside a loop | The caller supplies the batch and pays for it; any revert rolls back the whole batch, which is intended |
+| `low-level-calls` | `_symbolOf` reads the token's `symbol()` with `staticcall` | A view-only call with a gas cap whose result is validated and sanitised; a typed call would revert on tokens with a `bytes32` or missing symbol and break `tokenURI` |
 | `costly-loop` | `nextStreamId++` inside the `createBatch` loop | One storage write per stream is inherent to minting one id per stream |
 
 With those excluded, Slither reports 0 findings.

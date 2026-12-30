@@ -99,17 +99,21 @@ library StreamSVG {
     ///         into the JSON or markup into the SVG.
     function sanitizeSymbol(string memory raw) internal pure returns (string memory) {
         bytes memory input = bytes(raw);
-        bytes memory out = new bytes(input.length < MAX_SYMBOL_LENGTH ? input.length : MAX_SYMBOL_LENGTH);
-        uint256 n;
+        uint256 n = 0;
         for (uint256 i = 0; i < input.length && n < MAX_SYMBOL_LENGTH; ++i) {
-            bytes1 ch = input[i];
-            bool ok = (ch >= 0x30 && ch <= 0x39) || (ch >= 0x41 && ch <= 0x5a) || (ch >= 0x61 && ch <= 0x7a);
-            if (ok) out[n++] = ch;
+            if (_isAlnum(input[i])) ++n;
         }
-        assembly {
-            mstore(out, n)
+        if (n == 0) return "TOKEN";
+        bytes memory out = new bytes(n);
+        uint256 j = 0;
+        for (uint256 i = 0; j < n; ++i) {
+            if (_isAlnum(input[i])) out[j++] = input[i];
         }
-        return n == 0 ? "TOKEN" : string(out);
+        return string(out);
+    }
+
+    function _isAlnum(bytes1 ch) private pure returns (bool) {
+        return (ch >= 0x30 && ch <= 0x39) || (ch >= 0x41 && ch <= 0x5a) || (ch >= 0x61 && ch <= 0x7a);
     }
 
     /// @dev `displayType` "" renders a string trait; "number" or "date" render a bare number.
