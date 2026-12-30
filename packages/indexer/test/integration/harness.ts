@@ -11,7 +11,7 @@ const CONTRACTS_DIR = fileURLToPath(new URL("../../../contracts/", import.meta.u
 // PGPASSWORD...). This database is only used to CREATE/DROP per-suite databases.
 const ADMIN_URL = process.env.DATABASE_URL || undefined;
 
-function artifact(name: string, file = name) {
+export function artifact(name: string, file = name) {
   const a = JSON.parse(readFileSync(`${CONTRACTS_DIR}artifacts/contracts/${file}.sol/${name}.json`, "utf8"));
   return { abi: a.abi, bytecode: a.bytecode as string };
 }

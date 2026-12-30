@@ -1,10 +1,10 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import type { Contract, JsonRpcProvider } from "ethers";
+import { ContractFactory, type Contract, type JsonRpcProvider } from "ethers";
 import { buildApi } from "../../src/api.js";
 import * as db from "../../src/db.js";
 import { streamedAmount, withdrawableAmount } from "../../src/math.js";
-import { createStream, deploy, freshDb, latestTs, makeIndexer, mine, startChain, type Deployed } from "./harness.js";
+import { artifact, createStream, deploy, freshDb, latestTs, makeIndexer, mine, startChain, type Deployed } from "./harness.js";
 
 /**
  * End-to-end against a real Hardhat node and a real Postgres. Each describe block
@@ -257,6 +257,45 @@ describe("REST API", { timeout: 120_000 }, () => {
     assert.equal((await app.inject("/streams/abc")).statusCode, 400);
     assert.equal((await app.inject("/streams?recipient=0xnope")).statusCode, 400);
     assert.equal((await app.inject("/streams?limit=0")).statusCode, 400);
+  });
+
+  test("stream responses carry token symbol, decimals and formatted amounts", async () => {
+    const s = (await app.inject("/streams/1")).json();
+    assert.equal(s.tokenSymbol, "mUSDC");
+    assert.equal(s.tokenDecimals, 6);
+    assert.equal(s.deposited, "1000");
+    assert.equal(s.formatted.deposited, "0.001");
+    const at = (await app.inject(`/streams/1?at=${s.endTime}`)).json();
+    assert.equal(at.formatted.withdrawable, "0.001");
+    const incoming = (await app.inject(`/accounts/${d.signers[2]!.address}/incoming`)).json();
+    assert.equal(incoming.tokens[0].symbol, "mUSDC");
+    assert.equal(incoming.tokens[0].decimals, 6);
+  });
+
+  test("tokens without standard metadata still index, with nulls instead of guesses", async () => {
+    const [deployer, alice, bob] = d.signers;
+    const L = artifact("LegacyToken", "mocks/LegacyToken");
+    const legacy = (await new ContractFactory(L.abi, L.bytecode, deployer).deploy()) as unknown as Contract;
+    await legacy.waitForDeployment();
+    await (await (legacy.connect(deployer) as Contract).mint(alice!.address, 10_000n)).wait();
+    await (await (legacy.connect(alice) as Contract).approve(d.vault.target, 10_000n)).wait();
+    const now = await latestTs(p);
+    await (
+      await (d.vault.connect(alice) as Contract).create({
+        recipient: bob!.address, token: legacy.target, amount: 10_000n,
+        startTime: now + 5n, cliffTime: now + 5n, endTime: now + 105n, cancelable: true,
+      })
+    ).wait();
+    await makeIndexer(p, store.pool, d).catchUp();
+
+    const id = (await d.vault.nextStreamId()) - 1n;
+    const s = (await app.inject(`/streams/${id}`)).json();
+    assert.equal(s.tokenSymbol, "MKR", "bytes32 symbol decoded");
+    assert.equal(s.tokenDecimals, null);
+    assert.equal(s.formatted, null);
+    assert.equal(s.deposited, "10000");
+    const rows = (await store.pool.query("SELECT count(*)::int AS n FROM tokens")).rows[0].n;
+    assert.equal(rows, 2, "each token fetched and stored once");
   });
 
   test("GET /metrics speaks Prometheus", async () => {
