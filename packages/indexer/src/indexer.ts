@@ -1,6 +1,7 @@
 import { JsonRpcProvider, type Log } from "ethers";
 import { EVENT_TOPICS, vaultInterface } from "./abi.js";
 import * as db from "./db.js";
+import { fetchTokenMetadata } from "./tokens.js";
 import type { EventKind, StreamEvent } from "./reducer.js";
 
 export interface IndexerOptions {
@@ -105,8 +106,17 @@ export class Indexer {
     const events = logs.map((l) => decode(l));
     const touched = [...new Set(events.map((e) => e.streamId))];
 
+    // Token metadata is read outside the DB transaction (it is network I/O) and
+    // only for tokens we have never seen. It does not depend on the fork, so a
+    // reorg never needs to undo it.
+    const newTokens = await db.unknownTokens(this.pool, [
+      ...new Set(events.filter((e) => e.kind === "StreamCreated").map((e) => String(e.args.token).toLowerCase())),
+    ]);
+    const metadata = await Promise.all(newTokens.map((t) => fetchTokenMetadata(this.provider, t)));
+
     await db.withTx(this.pool, async (c) => {
       for (const n of [...new Set([...logs.map((l) => l.blockNumber), to])]) await db.upsertBlock(c, headers.get(n)!);
+      for (const t of metadata) await db.upsertToken(c, t);
       await db.insertEvents(c, events);
       for (const id of touched) await db.refoldStream(c, id);
       await db.setLastBlock(c, to);

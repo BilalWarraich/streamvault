@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fold, type StreamEvent, type StreamState } from "./reducer.js";
+import type { TokenMetadata } from "./tokens.js";
 
 export type Db = pg.Pool;
 type Q = pg.Pool | pg.PoolClient;
@@ -233,4 +234,31 @@ export async function listStreams(q: Q, f: StreamFilter): Promise<StreamState[]>
   vals.push(f.limit);
   const sql = `SELECT * FROM streams ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id LIMIT $${vals.length}`;
   return (await q.query(sql, vals)).rows.map(rowToStream);
+}
+
+// ---------------------------------------------------------------- tokens
+
+export async function unknownTokens(q: Q, addresses: string[]): Promise<string[]> {
+  if (!addresses.length) return [];
+  const r = await q.query("SELECT address FROM tokens WHERE address = ANY($1)", [addresses]);
+  const known = new Set(r.rows.map((x) => x.address as string));
+  return addresses.filter((a) => !known.has(a));
+}
+
+export async function upsertToken(q: Q, t: TokenMetadata): Promise<void> {
+  await q.query(
+    `INSERT INTO tokens (address, symbol, name, decimals) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (address) DO NOTHING`,
+    [t.address, t.symbol, t.name, t.decimals],
+  );
+}
+
+export async function getTokens(q: Q, addresses: string[]): Promise<Map<string, TokenMetadata>> {
+  const out = new Map<string, TokenMetadata>();
+  if (!addresses.length) return out;
+  const r = await q.query("SELECT address, symbol, name, decimals FROM tokens WHERE address = ANY($1)", [[...new Set(addresses)]]);
+  for (const x of r.rows) {
+    out.set(x.address, { address: x.address, symbol: x.symbol, name: x.name, decimals: x.decimals === null ? null : Number(x.decimals) });
+  }
+  return out;
 }
