@@ -33,6 +33,7 @@ The off-chain half is an indexer that follows the contract into Postgres and sta
 | Event sourcing | One code path for new events and for rollback: re-fold. The projection is disposable. | `reducer.ts` |
 | Contract/TS parity | The TypeScript math is tested against the contract's own view functions at random block timestamps, not against a second copy of the formula. | `indexer.test.ts` |
 | Chain time | The API uses the latest block timestamp, not `Date.now()`. | `api.ts`, `chainNow` |
+| On-chain metadata | `tokenURI` builds JSON and SVG in a library with no storage. The token's `symbol()` is read with a gas-capped `staticcall`, the ABI layout is checked, and only letters and digits survive, so a hostile or legacy token can neither break the JSON nor make `tokenURI` revert. | `StreamSVG.sol`, `_symbolOf` |
 
 ## Trade-offs and open questions
 
