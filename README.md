@@ -91,6 +91,7 @@ withdrawable(t) = streamed(t) - withdrawn
 | `createWithPermit(params, sig)` | anyone | EIP-2612: no separate `approve` transaction. |
 | `withdraw(id, to, amount)` | NFT holder or approved operator; anyone if `to` is the holder | Pays out streamed tokens. |
 | `withdrawMax(id, to)` | same | Pays out everything available. |
+| `withdrawMultiple(ids, to)` | same, checked per stream | Sweeps everything available from many streams in one transaction; streams with nothing available are skipped. |
 | `cancel(id)` | sender, if cancelable | Refunds the unstreamed part; the streamed part stays with the recipient. |
 | `renounceCancelability(id)` | sender | One-way: the stream can never be canceled. |
 | `burn(id)` | holder | Burns the NFT once the stream is fully paid out. History stays readable. |
@@ -103,6 +104,7 @@ Storage is packed into three slots per stream. Gas from the test suite (optimize
 | `create` | ~185k (first stream for an address costs more) |
 | `createBatch` of 3 | ~427k (~142k each) |
 | `withdraw` | ~76k |
+| `withdrawMultiple` of 3 / 10 | ~95k / ~232k (vs ~172k / ~574k as separate `withdrawMax` calls) |
 | `cancel` | ~64k |
 | `renounceCancelability` | ~30k |
 
@@ -176,15 +178,15 @@ npm test                          # everything (needs Postgres for the indexer s
 npm test -w packages/contracts    # contracts only, no services needed
 ```
 
-**Contracts (Hardhat, 40 tests, 100% line coverage of the protocol contracts)**
+**Contracts (Hardhat, 46 tests, 100% line coverage of the protocol contracts)**
 
 - Unit tests for every function and every custom error, including schedule edge cases (cliff at start, cliff at end, zero duration).
 - The unlock curve is checked against a reference formula at 40 seeded random timestamps with an awkward amount, so rounding errors surface.
-- **Stateful invariant fuzzing**: a seeded random walk of creates, withdrawals, cancels, NFT transfers, renounces and time jumps across several senders and holders. After every step it checks solvency (vault balance equals the sum of `deposited - withdrawn`), `withdrawn <= streamed <= deposited`, agreement with the reference formula, and conservation of total tokens. Failures print the seed and the last actions so they reproduce. `FUZZ_RUNS`, `FUZZ_STEPS` and `FUZZ_SEED` widen the search; CI runs 8 × 80 steps.
+- **Stateful invariant fuzzing**: a seeded random walk of creates, withdrawals, batch withdrawals, cancels, NFT transfers, renounces and time jumps across several senders and holders. After every step it checks solvency (vault balance equals the sum of `deposited - withdrawn`), `withdrawn <= streamed <= deposited`, agreement with the reference formula, and conservation of total tokens. Failures print the seed and the last actions so they reproduce. `FUZZ_RUNS`, `FUZZ_STEPS` and `FUZZ_SEED` widen the search; CI runs 8 × 80 steps.
 - Metadata tests decode `tokenURI` at every stage of a stream's life, including a stream canceled before it started (nothing left to divide by), a token whose symbol tries to inject JSON and `<script>` into the SVG, and a legacy token with a `bytes32` symbol.
 - Attack tests: a malicious token that re-enters `withdraw` and `cancel` from inside a transfer (blocked by the guard), a fee-on-transfer token (rejected), a front-run permit (still succeeds), direct token donations (ignored by accounting).
 
-**Indexer (node:test, 32 tests)**
+**Indexer (node:test, 33 tests)**
 
 - Unit: the reducer, the math mirror (including values near `uint128` max), and a check that the indexer's event signatures still match the compiled contract ABI.
 - Integration against a real Hardhat node and a real Postgres (a fresh database per suite):
