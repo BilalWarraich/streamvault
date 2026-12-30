@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {StreamSVG} from "./StreamSVG.sol";
 
 /// @title StreamVault
 /// @notice Linear ERC-20 payment streams with an optional cliff. Every stream is
@@ -237,6 +238,25 @@ contract StreamVault is ERC721, ReentrancyGuard {
     // Views
     // ---------------------------------------------------------------------
 
+    /// @notice On-chain metadata: JSON with an SVG card showing progress and status.
+    function tokenURI(uint256 streamId) public view override returns (string memory) {
+        _requireOwned(streamId);
+        Stream storage s = _streams[streamId];
+        uint128 streamed = _streamedAmount(s);
+        return StreamSVG.tokenURI(
+            StreamSVG.Card({
+                streamId: streamId,
+                token: address(s.token),
+                symbol: _symbolOf(address(s.token)),
+                deposited: s.deposited,
+                withdrawn: s.withdrawn,
+                streamed: streamed,
+                endTime: s.endTime,
+                status: _statusOf(s, streamed)
+            })
+        );
+    }
+
     function getStream(uint256 streamId) external view returns (Stream memory) {
         return _get(streamId);
     }
@@ -258,6 +278,27 @@ contract StreamVault is ERC721, ReentrancyGuard {
     function _get(uint256 streamId) private view returns (Stream storage s) {
         s = _streams[streamId];
         if (s.sender == address(0)) revert StreamNotFound(streamId);
+    }
+
+    /// @dev Same lifecycle names as the indexer API, so wallets and the API agree.
+    function _statusOf(Stream storage s, uint128 streamed) private view returns (string memory) {
+        if (s.withdrawn == s.deposited && streamed == s.deposited) return "Depleted";
+        if (s.canceled) return "Canceled";
+        if (block.timestamp < s.startTime) return "Pending";
+        if (block.timestamp >= s.endTime) return "Settled";
+        return "Streaming";
+    }
+
+    /// @dev `symbol()` is optional in ERC-20 and some tokens return bytes32, so
+    ///      this never reverts: anything unexpected falls back to "TOKEN".
+    function _symbolOf(address token) private view returns (string memory) {
+        (bool ok, bytes memory data) = token.staticcall{gas: 50_000}(abi.encodeWithSignature("symbol()"));
+        if (!ok || data.length < 64) return "TOKEN";
+        // Validate the ABI layout before decoding, so a malformed return value
+        // cannot make tokenURI revert.
+        (uint256 offset, uint256 len) = abi.decode(data, (uint256, uint256));
+        if (offset != 32 || len > 256 || data.length < 64 + len) return "TOKEN";
+        return StreamSVG.sanitizeSymbol(abi.decode(data, (string)));
     }
 
     /// @dev Linear unlock between start and end, nothing before the cliff.
