@@ -107,6 +107,26 @@ describe("indexing the full stream lifecycle", { timeout: 120_000 }, () => {
     assert.equal(after - before, 2, "mint Transfer + StreamCreated, exactly once");
   });
 
+  test("indexes a batch withdrawal as one Withdrawn per stream", async () => {
+    const [, alice, bob] = d.signers;
+    const p = chain.provider;
+    const first = await d.vault.nextStreamId();
+    await createStream(d, alice!, bob!.address, 3_000n, { duration: 100n });
+    await createStream(d, alice!, bob!.address, 5_000n, { duration: 100n });
+    await p.send("evm_increaseTime", [200]);
+    await mine(p);
+    const ids = [first, first + 1n];
+    await (await (d.vault.connect(bob!) as Contract).withdrawMultiple(ids, bob!.address)).wait();
+
+    await makeIndexer(p, store.pool, d).catchUp();
+    for (const id of ids) {
+      await expectMatchesChain(store.pool, d, id);
+      const evs = await db.eventsForStream(store.pool, id);
+      assert.equal(evs.filter((e) => e.kind === "Withdrawn").length, 1);
+    }
+    assert.equal((await db.getStream(store.pool, first + 1n))!.withdrawn, 5_000n);
+  });
+
   test("refuses to reuse a database that indexes another contract", async () => {
     const other = makeIndexer(chain.provider, store.pool, { ...d, vault: { target: "0x000000000000000000000000000000000000dEaD" } as Contract });
     await assert.rejects(other.init(), /refusing to index/);
