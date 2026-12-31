@@ -1,10 +1,11 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { JsonRpcProvider } from "ethers";
 import * as db from "./db.js";
 import type { Indexer } from "./indexer.js";
 import { statusOf, streamedAmount, withdrawableAmount } from "./math.js";
-import type { StreamState } from "./reducer.js";
+import type { StreamEvent, StreamState } from "./reducer.js";
 import { formatAmount, type TokenMetadata } from "./tokens.js";
+import { serializeEvent, sseFrame } from "./live.js";
 
 const ADDRESS = "^0x[0-9a-fA-F]{40}$";
 const UINT = "^[0-9]{1,78}$";
@@ -14,6 +15,8 @@ export interface ApiDeps {
   provider: JsonRpcProvider;
   indexer: Indexer;
   logger?: boolean;
+  /** Interval of SSE keep-alive comments, so proxies don't close idle streams. */
+  heartbeatMs?: number;
 }
 
 /** JSON can't carry bigints; amounts go out as decimal strings, like most chain APIs. */
@@ -53,8 +56,56 @@ function present(s: StreamState, now: bigint, token?: TokenMetadata) {
   };
 }
 
-export function buildApi({ pool, provider, indexer, logger = false }: ApiDeps): FastifyInstance {
+export function buildApi({ pool, provider, indexer, logger = false, heartbeatMs = 15_000 }: ApiDeps): FastifyInstance {
   const app = Fastify({ logger });
+
+  /**
+   * Server-Sent Events: one long-lived response per client, fed from the
+   * indexer's in-process bus. `filter` narrows events to one stream. Clients
+   * that miss messages (disconnects) re-sync with the normal GET endpoints;
+   * each frame carries `blockNumber:logIndex` as its id for that purpose.
+   */
+  const openStreams = new Set<() => void>();
+  // preClose runs before the server stops accepting and waiting on connections,
+  // so open streams are ended instead of holding shutdown open.
+  app.addHook("preClose", async () => {
+    for (const close of [...openStreams]) close();
+  });
+
+  const openStream = (req: FastifyRequest, reply: FastifyReply, streamId?: bigint) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    res.write(sseFrame("hello", { indexedBlock: indexer.metrics.lastBlock }));
+
+    const onEvents = (evs: StreamEvent[]) => {
+      for (const e of evs) {
+        if (streamId === undefined || e.streamId === streamId) res.write(sseFrame("event", serializeEvent(e), `${e.blockNumber}:${e.logIndex}`));
+      }
+    };
+    const onReorg = (r: { ancestor: number; depth: number; streams: bigint[] }) => {
+      if (streamId !== undefined && !r.streams.includes(streamId)) return;
+      const streams = r.streams.map(String);
+      res.write(sseFrame("reorg", { ancestor: r.ancestor, depth: r.depth, streams }));
+    };
+    const beat = setInterval(() => res.write(": keep-alive\n\n"), heartbeatMs);
+    indexer.live.on("events", onEvents);
+    indexer.live.on("reorg", onReorg);
+    const close = () => {
+      if (!openStreams.delete(close)) return;
+      clearInterval(beat);
+      indexer.live.off("events", onEvents);
+      indexer.live.off("reorg", onReorg);
+      res.end();
+    };
+    openStreams.add(close);
+    req.raw.on("close", close);
+  };
 
   /**
    * "Now" for amount calculations is the chain's latest block timestamp, not the
@@ -148,6 +199,16 @@ export function buildApi({ pool, provider, indexer, logger = false }: ApiDeps): 
       return {
         data: evs.map((e) => ({ kind: e.kind, blockNumber: e.blockNumber, logIndex: e.logIndex, txHash: e.txHash, args: e.args })),
       };
+    },
+  );
+
+  app.get("/events/live", async (req, reply) => openStream(req, reply));
+
+  app.get<{ Params: { id: string } }>(
+    "/streams/:id/live",
+    { schema: { params: { type: "object", properties: { id: { type: "string", pattern: UINT } }, required: ["id"] } } },
+    async (req, reply) => {
+      openStream(req, reply, BigInt(req.params.id));
     },
   );
 
