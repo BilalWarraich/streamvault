@@ -151,6 +151,8 @@ All amounts are decimal strings in the token's smallest unit (they can exceed 2^
 | `GET /streams/:id` | one stream with `streamed`, `withdrawable`, `status`, token metadata |
 | `GET /streams/:id/events` | its event history |
 | `GET /accounts/:address/incoming` | per-token totals of everything an address receives |
+| `GET /events/live` | Server-Sent Events: every committed event, plus `reorg` notices |
+| `GET /streams/:id/live` | the same, for one stream only |
 
 ```jsonc
 // GET /streams/2
@@ -171,6 +173,25 @@ All amounts are decimal strings in the token's smallest unit (they can exceed 2^
 }
 ```
 
+### Live updates
+
+The live endpoints are [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html), so a browser needs nothing but `new EventSource(url)`. The indexer publishes only after a batch has committed to Postgres, so a client never hears about an event that a crash could still lose.
+
+```
+$ curl -N localhost:3000/streams/1/live
+event: hello
+data: {"indexedBlock":10}
+
+id: 12:3
+event: event
+data: {"kind":"Withdrawn","streamId":"1","blockNumber":12,"logIndex":3,"txHash":"0x…","args":{"streamId":"1","to":"0x3c44…93bc","amount":"6173"}}
+
+event: reorg
+data: {"ancestor":11,"depth":2,"streams":["1"]}
+```
+
+A `reorg` frame means events after `ancestor` were rolled back and the listed streams were rebuilt: re-fetch them with `GET /streams/:id`. A comment line every 15 seconds keeps proxies from closing idle connections.
+
 ## Testing
 
 ```
@@ -186,7 +207,7 @@ npm test -w packages/contracts    # contracts only, no services needed
 - Metadata tests decode `tokenURI` at every stage of a stream's life, including a stream canceled before it started (nothing left to divide by), a token whose symbol tries to inject JSON and `<script>` into the SVG, and a legacy token with a `bytes32` symbol.
 - Attack tests: a malicious token that re-enters `withdraw` and `cancel` from inside a transfer (blocked by the guard), a fee-on-transfer token (rejected), a front-run permit (still succeeds), direct token donations (ignored by accounting).
 
-**Indexer (node:test, 33 tests)**
+**Indexer (node:test, 38 tests)**
 
 - Unit: the reducer, the math mirror (including values near `uint128` max), and a check that the indexer's event signatures still match the compiled contract ABI.
 - Integration against a real Hardhat node and a real Postgres (a fresh database per suite):
@@ -195,7 +216,8 @@ npm test -w packages/contracts    # contracts only, no services needed
   - **a real reorg**: index a fork, `evm_revert` to a snapshot, build a different, longer fork, and check that orphaned events are gone and every remaining row exists on the canonical chain,
   - confirmations delay indexing as configured; restarts do not duplicate events; a database bound to another contract is refused,
   - API filtering, pagination, validation and the Prometheus endpoint,
-  - token metadata for a standard 6-decimals token and for a legacy token with a `bytes32` symbol and no `decimals()`.
+  - token metadata for a standard 6-decimals token and for a legacy token with a `bytes32` symbol and no `decimals()`,
+  - the live feeds over real HTTP: ordering, per-stream filtering, reorg notices from a real fork, and that disconnected clients are unsubscribed.
 
 **Static analysis**: Slither runs in CI and fails on any finding at low severity or above. The few detectors that are excluded, and why, are listed in [docs/SECURITY.md](docs/SECURITY.md#static-analysis).
 
@@ -265,7 +287,8 @@ DEPLOYMENT_FILE=packages/contracts/deployments/localhost.json CONFIRMATIONS=0 np
 - **Not audited.** Do not use it with real funds.
 - **Linear curve only.** No exponential, stepped or custom unlock curves.
 - **One contract, one chain per database.** The indexer refuses a database that tracks another deployment. Multi-chain would mean partitioning every table by chain id.
-- **Polling, not subscriptions.** `getLogs` polling is simple and robust; WebSocket subscriptions would cut latency at the cost of reconnect and gap-filling logic.
+- **Polling, not subscriptions.** The indexer polls the chain with `getLogs`, which is simple and robust; WebSocket subscriptions would cut latency at the cost of reconnect and gap-filling logic.
+- **Live feeds don't replay.** Each frame has an id, but the server ignores `Last-Event-ID`, so a client that reconnects re-syncs through the normal GET endpoints. The feed lives in one process; several API replicas would need a shared bus such as Postgres `LISTEN/NOTIFY` or Redis.
 - **Reorg window.** Event-less block hashes older than `REORG_WINDOW` are pruned. A reorg deeper than that falls back to re-indexing from the deploy block: correct, but slow on a long chain.
 - **Refold cost.** Each touched stream is re-folded from all its events. Streams have few events so this is cheap here; a high-churn contract would want incremental updates plus snapshots.
 - **Token metadata is read once.** Symbol, name and decimals are cached the first time a token appears. A token that changes its metadata later (rare, but possible with upgradeable tokens) keeps the old values.
@@ -290,6 +313,7 @@ packages/
     src/db.ts                       migrations, event log, projection
     src/api.ts                      Fastify routes
     src/tokens.ts                   ERC-20 metadata reads and amount formatting
+    src/live.ts                     in-process bus and SSE framing for live updates
     migrations/001_init.sql, 002_tokens.sql
     test/unit/, test/integration/
 docker-compose.yml

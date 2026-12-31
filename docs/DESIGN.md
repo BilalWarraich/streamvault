@@ -33,6 +33,7 @@ The off-chain half is an indexer that follows the contract into Postgres and sta
 | Exactly-once effects | Idempotent inserts on `(block_number, log_index)` with the cursor in the same transaction. Killing the process at any point is safe. | `db.insertEvents`, `withTx` |
 | Event sourcing | One code path for new events and for rollback: re-fold. The projection is disposable. | `reducer.ts` |
 | Contract/TS parity | The TypeScript math is tested against the contract's own view functions at random block timestamps, not against a second copy of the formula. | `indexer.test.ts` |
+| Live updates | Server-Sent Events, not WebSockets: one-way, plain HTTP, auto-reconnect in every browser. The indexer emits on an in-process bus only after its transaction commits, and reorgs are announced so clients know to re-fetch. | `live.ts`, `openStream` in `api.ts` |
 | Chain time | The API uses the latest block timestamp, not `Date.now()`. | `api.ts`, `chainNow` |
 | On-chain metadata | `tokenURI` builds JSON and SVG in a library with no storage. The token's `symbol()` is read with a gas-capped `staticcall`, the ABI layout is checked, and only letters and digits survive, so a hostile or legacy token can neither break the JSON nor make `tokenURI` revert. | `StreamSVG.sol`, `_symbolOf` |
 
