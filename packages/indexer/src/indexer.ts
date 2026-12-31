@@ -1,6 +1,7 @@
 import { JsonRpcProvider, type Log } from "ethers";
 import { EVENT_TOPICS, vaultInterface } from "./abi.js";
 import * as db from "./db.js";
+import { LiveBus } from "./live.js";
 import { fetchTokenMetadata } from "./tokens.js";
 import type { EventKind, StreamEvent } from "./reducer.js";
 
@@ -26,6 +27,8 @@ export class ChainMovedError extends Error {}
 
 export class Indexer {
   readonly metrics = { reorgs: 0, events: 0, batches: 0, lastBlock: -1, chainHead: -1 };
+  /** Committed events and reorg notices, for live API subscribers. */
+  readonly live = new LiveBus();
   private readonly log: Pick<Console, "info" | "warn" | "error">;
 
   constructor(
@@ -69,6 +72,7 @@ export class Indexer {
       });
       this.metrics.reorgs++;
       this.metrics.lastBlock = reorg.ancestor;
+      this.live.emit("reorg", { ...reorg, streams: touched });
       this.log.warn(`reorg: rolled back ${reorg.depth} block(s) to #${reorg.ancestor}, re-folded ${touched.length} stream(s)`);
       return { fromBlock: reorg.ancestor, toBlock: reorg.ancestor, events: 0, reorg, caughtUp: false };
     }
@@ -126,6 +130,7 @@ export class Indexer {
     this.metrics.batches++;
     this.metrics.events += events.length;
     this.metrics.lastBlock = to;
+    if (events.length) this.live.emit("events", events);
     return { fromBlock: from, toBlock: to, events: events.length, caughtUp: to === target };
   }
 
