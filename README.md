@@ -143,6 +143,8 @@ Configuration (environment variables):
 
 All amounts are decimal strings in the token's smallest unit (they can exceed 2^53). Each stream also carries the token's `tokenSymbol` and `tokenDecimals`, read from the token once and cached, and a `formatted` copy of the amounts scaled by those decimals. Tokens without standard metadata get `null` rather than a guessed 18 decimals. `?at=<unix seconds>` pins the time used for `streamed` and `withdrawable`.
 
+The full reference is generated from the route schemas: open **`localhost:3000/docs`** for an interactive page, fetch `/openapi.json`, or read [docs/openapi.json](docs/openapi.json). The same schemas serialize every response, so the documentation can't drift from what the API returns, and a test fails if the committed spec is stale.
+
 | Endpoint | Returns |
 |---|---|
 | `GET /health` | indexed block, chain head, lag; 503 if the chain or DB is unreachable |
@@ -207,7 +209,7 @@ npm test -w packages/contracts    # contracts only, no services needed
 - Metadata tests decode `tokenURI` at every stage of a stream's life, including a stream canceled before it started (nothing left to divide by), a token whose symbol tries to inject JSON and `<script>` into the SVG, and a legacy token with a `bytes32` symbol.
 - Attack tests: a malicious token that re-enters `withdraw` and `cancel` from inside a transfer (blocked by the guard), a fee-on-transfer token (rejected), a front-run permit (still succeeds), direct token donations (ignored by accounting).
 
-**Indexer (node:test, 38 tests)**
+**Indexer (node:test, 42 tests)**
 
 - Unit: the reducer, the math mirror (including values near `uint128` max), and a check that the indexer's event signatures still match the compiled contract ABI.
 - Integration against a real Hardhat node and a real Postgres (a fresh database per suite):
@@ -217,6 +219,7 @@ npm test -w packages/contracts    # contracts only, no services needed
   - confirmations delay indexing as configured; restarts do not duplicate events; a database bound to another contract is refused,
   - API filtering, pagination, validation and the Prometheus endpoint,
   - token metadata for a standard 6-decimals token and for a legacy token with a `bytes32` symbol and no `decimals()`,
+  - every JSON response validated with Ajv against the schema its OpenAPI entry documents, and the committed `docs/openapi.json` compared with a freshly generated one,
   - the live feeds over real HTTP: ordering, per-stream filtering, reorg notices from a real fork, and that disconnected clients are unsubscribed.
 
 **Static analysis**: Slither runs in CI and fails on any finding at low severity or above. The few detectors that are excluded, and why, are listed in [docs/SECURITY.md](docs/SECURITY.md#static-analysis).
@@ -314,12 +317,15 @@ packages/
     src/api.ts                      Fastify routes
     src/tokens.ts                   ERC-20 metadata reads and amount formatting
     src/live.ts                     in-process bus and SSE framing for live updates
+    src/schemas.ts                  response schemas (serialization + OpenAPI)
+    scripts/export-openapi.ts       writes docs/openapi.json
     migrations/001_init.sql, 002_tokens.sql
     test/unit/, test/integration/
 docker-compose.yml
 docker/contracts.Dockerfile
 docs/SECURITY.md
 docs/DESIGN.md
+docs/openapi.json
 .github/workflows/ci.yml
 ```
 

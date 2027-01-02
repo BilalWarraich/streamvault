@@ -111,6 +111,8 @@ jobs:
           curl -sf http://localhost:3000/health | jq .
           curl -sf http://localhost:3000/streams/2 | jq -e '.status == "canceled"'
           curl -sf http://localhost:3000/streams/3 | jq -e '.recipient == "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"'
+          curl -sf http://localhost:3000/openapi.json | jq -e '.paths | length == 8'
+          curl -sf -o /dev/null http://localhost:3000/docs/
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color
