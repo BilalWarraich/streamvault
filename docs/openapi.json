@@ -1,0 +1,784 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "StreamVault indexer API",
+    "version": "1.0.0",
+    "description": "Read model of StreamVault payment streams, indexed from the chain. Amounts are decimal strings in the token's smallest unit."
+  },
+  "components": {
+    "schemas": {}
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Indexer progress and lag",
+        "tags": [
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "degraded"
+                      ]
+                    },
+                    "chainId": {
+                      "type": "string"
+                    },
+                    "contract": {
+                      "type": "string"
+                    },
+                    "indexedBlock": {
+                      "type": "integer"
+                    },
+                    "chainHead": {
+                      "type": "integer"
+                    },
+                    "lag": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "degraded"
+                      ]
+                    },
+                    "chainId": {
+                      "type": "string"
+                    },
+                    "contract": {
+                      "type": "string"
+                    },
+                    "indexedBlock": {
+                      "type": "integer"
+                    },
+                    "chainHead": {
+                      "type": "integer"
+                    },
+                    "lag": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Prometheus metrics",
+        "tags": [
+          "ops"
+        ],
+        "responses": {
+          "200": {
+            "description": "Prometheus text format",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/streams": {
+      "get": {
+        "summary": "List streams, keyset-paginated by id",
+        "tags": [
+          "streams"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "in": "query",
+            "name": "sender",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "in": "query",
+            "name": "recipient",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "in": "query",
+            "name": "token",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "query",
+            "name": "after",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "query",
+            "name": "at",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "sender": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Lower-case hex address"
+                          },
+                          "recipient": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Lower-case hex address"
+                          },
+                          "token": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Lower-case hex address"
+                          },
+                          "tokenSymbol": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "From the token's symbol(); null if it has none"
+                          },
+                          "tokenDecimals": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "description": "From the token's decimals(); null if it has none"
+                          },
+                          "deposited": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Locked amount in smallest units; after a cancel, frozen at what had streamed"
+                          },
+                          "withdrawn": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "streamed": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unlocked so far, at the chain's latest block time or ?at="
+                          },
+                          "withdrawable": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "formatted": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "The four amounts scaled by tokenDecimals; null when decimals are unknown",
+                            "properties": {
+                              "deposited": {
+                                "type": "string"
+                              },
+                              "withdrawn": {
+                                "type": "string"
+                              },
+                              "streamed": {
+                                "type": "string"
+                              },
+                              "withdrawable": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "startTime": {
+                            "type": "integer",
+                            "description": "Unix seconds"
+                          },
+                          "cliffTime": {
+                            "type": "integer",
+                            "description": "Unix seconds"
+                          },
+                          "endTime": {
+                            "type": "integer",
+                            "description": "Unix seconds"
+                          },
+                          "cancelable": {
+                            "type": "boolean"
+                          },
+                          "canceled": {
+                            "type": "boolean"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "streaming",
+                              "settled",
+                              "canceled",
+                              "depleted"
+                            ]
+                          },
+                          "createdBlock": {
+                            "type": "integer"
+                          },
+                          "createdTx": {
+                            "type": "string"
+                          },
+                          "updatedBlock": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "sender",
+                          "recipient",
+                          "token",
+                          "deposited",
+                          "withdrawn",
+                          "streamed",
+                          "withdrawable",
+                          "status"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Pass as ?after= for the next page; null on the last page"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "next"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/streams/{id}": {
+      "get": {
+        "summary": "One stream with amounts computed at chain time",
+        "tags": [
+          "streams"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "query",
+            "name": "at",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$",
+                      "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                    },
+                    "sender": {
+                      "type": "string",
+                      "pattern": "^0x[0-9a-f]{40}$",
+                      "description": "Lower-case hex address"
+                    },
+                    "recipient": {
+                      "type": "string",
+                      "pattern": "^0x[0-9a-f]{40}$",
+                      "description": "Lower-case hex address"
+                    },
+                    "token": {
+                      "type": "string",
+                      "pattern": "^0x[0-9a-f]{40}$",
+                      "description": "Lower-case hex address"
+                    },
+                    "tokenSymbol": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "From the token's symbol(); null if it has none"
+                    },
+                    "tokenDecimals": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "From the token's decimals(); null if it has none"
+                    },
+                    "deposited": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$",
+                      "description": "Locked amount in smallest units; after a cancel, frozen at what had streamed"
+                    },
+                    "withdrawn": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$",
+                      "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                    },
+                    "streamed": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$",
+                      "description": "Unlocked so far, at the chain's latest block time or ?at="
+                    },
+                    "withdrawable": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$",
+                      "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                    },
+                    "formatted": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "The four amounts scaled by tokenDecimals; null when decimals are unknown",
+                      "properties": {
+                        "deposited": {
+                          "type": "string"
+                        },
+                        "withdrawn": {
+                          "type": "string"
+                        },
+                        "streamed": {
+                          "type": "string"
+                        },
+                        "withdrawable": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "startTime": {
+                      "type": "integer",
+                      "description": "Unix seconds"
+                    },
+                    "cliffTime": {
+                      "type": "integer",
+                      "description": "Unix seconds"
+                    },
+                    "endTime": {
+                      "type": "integer",
+                      "description": "Unix seconds"
+                    },
+                    "cancelable": {
+                      "type": "boolean"
+                    },
+                    "canceled": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "streaming",
+                        "settled",
+                        "canceled",
+                        "depleted"
+                      ]
+                    },
+                    "createdBlock": {
+                      "type": "integer"
+                    },
+                    "createdTx": {
+                      "type": "string"
+                    },
+                    "updatedBlock": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "sender",
+                    "recipient",
+                    "token",
+                    "deposited",
+                    "withdrawn",
+                    "streamed",
+                    "withdrawable",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/streams/{id}/events": {
+      "get": {
+        "summary": "A stream's event history in chain order",
+        "tags": [
+          "streams"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "StreamCreated",
+                              "Withdrawn",
+                              "Canceled",
+                              "CancelabilityRenounced",
+                              "Transfer"
+                            ]
+                          },
+                          "blockNumber": {
+                            "type": "integer"
+                          },
+                          "logIndex": {
+                            "type": "integer"
+                          },
+                          "txHash": {
+                            "type": "string"
+                          },
+                          "args": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Decoded event arguments; numbers as strings"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "blockNumber",
+                          "logIndex",
+                          "txHash",
+                          "args"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/live": {
+      "get": {
+        "summary": "Every committed event, live",
+        "tags": [
+          "live"
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events (text/event-stream). Frames: `hello` {indexedBlock} on connect; `event` with id `block:logIndex` and the decoded event; `reorg` {ancestor, depth, streams} when events were rolled back. Comment lines keep the connection alive.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/streams/{id}/live": {
+      "get": {
+        "summary": "One stream's events, live",
+        "tags": [
+          "live"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events (text/event-stream). Frames: `hello` {indexedBlock} on connect; `event` with id `block:logIndex` and the decoded event; `reorg` {ancestor, depth, streams} when events were rolled back. Comment lines keep the connection alive.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{address}/incoming": {
+      "get": {
+        "summary": "Per-token totals of everything an address receives",
+        "tags": [
+          "accounts"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,78}$"
+            },
+            "in": "query",
+            "name": "at",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "in": "path",
+            "name": "address",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "pattern": "^0x[0-9a-f]{40}$",
+                      "description": "Lower-case hex address"
+                    },
+                    "at": {
+                      "type": "integer",
+                      "description": "Unix seconds the totals were computed at"
+                    },
+                    "tokens": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "token": {
+                            "type": "string",
+                            "pattern": "^0x[0-9a-f]{40}$",
+                            "description": "Lower-case hex address"
+                          },
+                          "symbol": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "decimals": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "streams": {
+                            "type": "integer"
+                          },
+                          "deposited": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "withdrawn": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "withdrawable": {
+                            "type": "string",
+                            "pattern": "^[0-9]+$",
+                            "description": "Unsigned integer as a decimal string (may exceed 2^53)"
+                          },
+                          "withdrawableFormatted": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "token",
+                          "streams",
+                          "deposited",
+                          "withdrawn",
+                          "withdrawable"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "at",
+                    "tokens"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "streams",
+      "description": "Streams and their history"
+    },
+    {
+      "name": "accounts",
+      "description": "Per-address totals"
+    },
+    {
+      "name": "live",
+      "description": "Server-Sent Events"
+    },
+    {
+      "name": "ops",
+      "description": "Health and metrics"
+    }
+  ]
+}
