@@ -1,7 +1,9 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { ContractFactory, type Contract, type JsonRpcProvider } from "ethers";
+import { Ajv } from "ajv";
 import { buildApi } from "../../src/api.js";
+import { generateSpec, responseSchema } from "../support/spec.js";
 import * as db from "../../src/db.js";
 import { streamedAmount, withdrawableAmount } from "../../src/math.js";
 import { artifact, createStream, deploy, freshDb, latestTs, makeIndexer, mine, startChain, type Deployed } from "./harness.js";
@@ -316,6 +318,31 @@ describe("REST API", { timeout: 120_000 }, () => {
     assert.equal(s.deposited, "10000");
     const rows = (await store.pool.query("SELECT count(*)::int AS n FROM tokens")).rows[0].n;
     assert.equal(rows, 2, "each token fetched and stored once");
+  });
+
+  test("every JSON response matches the schema its OpenAPI entry documents", async () => {
+    const spec = await generateSpec();
+    const ajv = new Ajv({ strict: false, allErrors: true });
+    const check = async (url: string, path: string, status = 200) => {
+      const r = await app.inject(url);
+      assert.equal(r.statusCode, status, url);
+      const validate = ajv.compile(responseSchema(spec, path, String(status)));
+      assert.ok(validate(r.json()), `${url}: ${ajv.errorsText(validate.errors)}`);
+    };
+    const bob = d.signers[2]!.address;
+    await check("/health", "/health");
+    await check("/streams", "/streams");
+    await check(`/streams?recipient=${bob}&limit=1`, "/streams");
+    await check("/streams/1", "/streams/{id}");
+    await check("/streams/999", "/streams/{id}", 404);
+    await check("/streams/1/events", "/streams/{id}/events");
+    await check(`/accounts/${bob}/incoming`, "/accounts/{address}/incoming");
+  });
+
+  test("GET /docs serves the interactive API reference", async () => {
+    const r = await app.inject("/docs/");
+    assert.equal(r.statusCode, 200);
+    assert.match(r.headers["content-type"] as string, /text\/html/);
   });
 
   test("GET /metrics speaks Prometheus", async () => {
